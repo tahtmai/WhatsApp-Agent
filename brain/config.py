@@ -25,7 +25,7 @@ _load_env_file(ROOT_DIR / ".env")
 # Gemini API configuration
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 MODEL_ID = os.environ.get("GEMINI_MODEL_ID", "gemini-3.8-flash")
-EMBEDDING_MODEL_ID = os.environ.get("GEMINI_EMBEDDING_MODEL_ID", "text-embedding-004")
+EMBEDDING_MODEL_ID = os.environ.get("GEMINI_EMBEDDING_MODEL_ID", "text-embedding-001")
 
 # WhatsApp / Gateway configuration
 MY_SELF_CHAT = os.environ.get("MY_SELF_CHAT", "")
