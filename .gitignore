@@ -1,6 +1,7 @@
 # WhatsApp session keys & local database
 gateway/auth_info/
 brain/agent_memory.db
+brain/data/
 
 # Environment variables & secrets
 .env

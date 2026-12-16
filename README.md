@@ -32,6 +32,17 @@ A personal two-service WhatsApp assistant:
 
 ## Running
 
+### Option 1: Docker (Recommended)
+
+1. Create `.env` from `.env.example` and fill in your values.
+2. Start both services with one command:
+   ```powershell
+   docker compose up --build
+   ```
+   On the first run, watch the terminal for `🔑 Enter this Pairing Code on your phone:` and enter the 8-digit code in WhatsApp → Linked Devices. Your session (`gateway/auth_info/`) and database (`brain/data/agent_memory.db`) are saved on your machine across restarts.
+
+### Option 2: Run Locally (Without Docker)
+
 Start both services in separate terminals:
 
 1. **Brain** (`http://127.0.0.1:8000`):

@@ -17,6 +17,7 @@ app.use(express.json());
 const PHONE_NUMBER = process.env.WHATSAPP_PHONE_NUMBER; // 12-digit number (country code + number, no +)
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || '';
 const BRAIN_WEBHOOK_URL = process.env.BRAIN_WEBHOOK_URL || 'http://127.0.0.1:8000/webhook';
+const GATEWAY_HOST = process.env.GATEWAY_HOST || '127.0.0.1';
 let sock;
 let pairingRequested = false;
 
@@ -114,11 +115,11 @@ app.post('/send', async (req, res) => {
 });
 
 if (require.main === module) {
-    app.listen(3000, '127.0.0.1', () => {
+    app.listen(3000, GATEWAY_HOST, () => {
         if (!INTERNAL_API_SECRET) {
             console.warn('⚠️ WARNING: INTERNAL_API_SECRET is not set. /send will reject all requests.');
         }
-        console.log('🚀 Gateway API listening on http://127.0.0.1:3000');
+        console.log(`🚀 Gateway API listening on http://${GATEWAY_HOST}:3000`);
         startWhatsApp();
     });
 }

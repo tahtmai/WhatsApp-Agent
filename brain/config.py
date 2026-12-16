@@ -36,5 +36,6 @@ INTERNAL_API_SECRET = os.environ.get("INTERNAL_API_SECRET", "")
 _raw_allowed = os.environ.get("ALLOWED_CHATS", "")
 ALLOWED_CHATS: list[str] = [c.strip() for c in _raw_allowed.split(",") if c.strip()]
 
-# Local SQLite memory database path (anchored to brain/ regardless of CWD)
-DB_PATH = str(BASE_DIR / "agent_memory.db")
+# Local SQLite memory database path (anchored to brain/ regardless of CWD, overridable for Docker)
+DB_PATH = os.environ.get("DB_PATH", str(BASE_DIR / "agent_memory.db"))
+Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)

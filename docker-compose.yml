@@ -1,0 +1,28 @@
+services:
+  brain:
+    build: ./brain
+    env_file:
+      - .env
+    environment:
+      - DB_PATH=/app/data/agent_memory.db
+      - GATEWAY_URL=http://gateway:3000/send
+    volumes:
+      - ./brain/data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+  gateway:
+    build: ./gateway
+    env_file:
+      - .env
+    environment:
+      - GATEWAY_HOST=0.0.0.0
+      - BRAIN_WEBHOOK_URL=http://brain:8000/webhook
+    volumes:
+      - ./gateway/auth_info:/app/auth_info
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - brain
+    restart: unless-stopped
