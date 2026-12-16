@@ -1,0 +1,15 @@
+# WhatsApp session keys & local database
+gateway/auth_info/
+brain/agent_memory.db
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies & caches
+gateway/node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
