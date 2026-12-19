@@ -11,24 +11,7 @@ import memory
 
 def _make_in_memory_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:", check_same_thread=False)
-    conn.execute("""
-        CREATE TABLE messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            chat_id TEXT NOT NULL,
-            sender TEXT NOT NULL,
-            text TEXT NOT NULL,
-            embedding TEXT,
-            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-    conn.execute("""
-        CREATE TABLE contacts (
-            chat_id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            facts TEXT DEFAULT ''
-        )
-    """)
-    conn.commit()
+    memory.init_db(conn)
     return conn
 
 
@@ -66,6 +49,20 @@ class TestMemory(unittest.TestCase):
 
         ctx = memory.get_chat_context("rahul@lid", "hi")
         self.assertEqual(ctx["facts"], "Lives in Indiranagar; Plays carrom on Fridays")
+
+    def test_conversation_window_embeddings_retrieved(self):
+        # Use a deterministic vector so cosine similarity is 1.0
+        with patch.object(memory, "get_embedding", return_value=[1.0, 0.0]):
+            memory.save_message("rahul@lid", "Rahul", "Let's play carrom Friday", "Rahul")
+            memory.save_message("rahul@lid", "Me", "Sure, I will bring my striker")
+            memory.save_message("rahul@lid", "Rahul", "Cool see you at 7pm")
+            memory.save_message("rahul@lid", "Me", "Done!")
+
+            # recent_limit=1 ensures the earlier window is outside recent_ids
+            ctx = memory.get_chat_context("rahul@lid", "carrom plans", recent_limit=1)
+
+        self.assertIn("Let's play carrom Friday", ctx["long_term_memories"])
+        self.assertIn("Sure, I will bring my striker", ctx["long_term_memories"])
 
 
 if __name__ == "__main__":

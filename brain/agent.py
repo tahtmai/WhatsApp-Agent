@@ -142,3 +142,35 @@ def decide_reply(
         config=types.GenerateContentConfig(response_mime_type="application/json"),
     ).text
     return parse_json_response(raw_decision)
+
+
+def extract_facts(
+    push_name: str,
+    recent_history: str,
+    existing_facts: str = "",
+) -> list[str]:
+    """Extract durable personal facts from recent chat history for long-term contact memory."""
+    if not recent_history.strip():
+        return []
+    prompt = f"""
+    Extract ONLY durable, useful facts from this WhatsApp conversation with {push_name}
+    (e.g., where someone lives, job/college, preferences, regular plans, relationship).
+    Ignore temporary status ("eating lunch", "at PG right now"), greetings, or already-known facts.
+
+    Already known facts: {sanitize_for_llm(existing_facts) or "None"}
+
+    Conversation:
+    {sanitize_for_llm(recent_history)}
+
+    Return strict JSON:
+    {{"facts": ["short fact 1", "short fact 2"]}}
+    Return {{"facts": []}} if there are no new durable facts.
+    """
+    raw = _get_client().models.generate_content(
+        model=MODEL_ID,
+        contents=prompt,
+        config=types.GenerateContentConfig(response_mime_type="application/json"),
+    ).text
+    data = parse_json_response(raw)
+    facts = data.get("facts", [])
+    return [f.strip() for f in facts if isinstance(f, str) and f.strip()]

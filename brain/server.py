@@ -1,16 +1,18 @@
 from collections import deque
+import threading
 import time
 import requests
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-from config import MY_SELF_CHAT, GATEWAY_URL, ALLOWED_CHATS, INTERNAL_API_SECRET
+from config import MY_SELF_CHAT, GATEWAY_URL, ALLOWED_CHATS, INTERNAL_API_SECRET, DEBOUNCE_SECONDS
 from memory import save_message, get_chat_context, list_contacts, update_contact_facts
 from privacy import verify_internal_secret
 from agent import (
     resolve_contact,
     compose_outreach,
     decide_reply,
+    extract_facts,
 )
 
 app = FastAPI()
@@ -20,6 +22,8 @@ if not INTERNAL_API_SECRET:
 
 # Safety guardrails
 sent_by_agent: deque[str] = deque(maxlen=1000)  # Bounded echo-prevention cache
+_debounce_lock = threading.Lock()
+_pending_batches: dict[str, dict] = {}          # chat_id -> {push_name, texts, timer}
 
 
 class IncomingMsg(BaseModel):
@@ -43,6 +47,52 @@ def send_whatsapp(chat_id: str, text: str):
     res = response.json()
     if "message_id" in res and res["message_id"] not in sent_by_agent:
         sent_by_agent.append(res["message_id"])
+
+
+def _auto_extract_and_save_facts(chat_id: str, push_name: str, recent_history: str, existing_facts: str) -> None:
+    """Best-effort extraction of durable facts from recent conversation."""
+    try:
+        new_facts = extract_facts(push_name, recent_history, existing_facts)
+        for fact in new_facts:
+            update_contact_facts(chat_id, fact, push_name)
+    except Exception as err:
+        print(f"⚠️ Fact extraction skipped for {push_name}: {err}")
+
+
+def _process_friend_batch(chat_id: str, push_name: str, combined_text: str) -> str:
+    """Decide whether to auto-reply to a friend's combined message batch and update long-term facts."""
+    ctx = get_chat_context(chat_id, combined_text)
+
+    decision = decide_reply(
+        push_name,
+        combined_text,
+        ctx["recent_history"],
+        ctx["long_term_memories"],
+        ctx["facts"],
+    )
+
+    if decision.get("confident") and decision.get("reply"):
+        time.sleep(1.5)  # Small natural pause before replying
+        send_whatsapp(chat_id, decision["reply"])
+        save_message(chat_id, "Me", decision["reply"])
+        print(f"🤖 Auto-replied to {push_name}: {decision['reply']}")
+        status = "auto_replied"
+    else:
+        print(f"🤫 Ignored {push_name}'s message (not confident enough to auto-reply).")
+        status = "ignored_not_confident"
+
+    _auto_extract_and_save_facts(chat_id, push_name, ctx["recent_history"], ctx["facts"])
+    return status
+
+
+def _flush_friend_batch(chat_id: str) -> None:
+    """Timer callback that flushes queued rapid messages for a single chat_id."""
+    with _debounce_lock:
+        batch = _pending_batches.pop(chat_id, None)
+    if not batch:
+        return
+    combined_text = "\n".join(batch["texts"])
+    _process_friend_batch(chat_id, batch["push_name"], combined_text)
 
 
 @app.post("/webhook")
@@ -132,22 +182,28 @@ def handle_message(
         return {"status": "saved_not_in_allowlist"}
 
     save_message(msg.chat_id, msg.push_name, msg.text, msg.push_name)
-    ctx = get_chat_context(msg.chat_id, msg.text)
 
-    decision = decide_reply(
-        msg.push_name,
-        msg.text,
-        ctx["recent_history"],
-        ctx["long_term_memories"],
-        ctx["facts"],
-    )
+    if DEBOUNCE_SECONDS <= 0:
+        status = _process_friend_batch(msg.chat_id, msg.push_name, msg.text)
+        return {"status": status}
 
-    if decision.get("confident") and decision.get("reply"):
-        time.sleep(1.5)  # Small natural pause before replying
-        send_whatsapp(msg.chat_id, decision["reply"])
-        save_message(msg.chat_id, "Me", decision["reply"])
-        print(f"🤖 Auto-replied to {msg.push_name}: {decision['reply']}")
-        return {"status": "auto_replied"}
+    with _debounce_lock:
+        existing = _pending_batches.get(msg.chat_id)
+        if existing:
+            existing["timer"].cancel()
+            existing["texts"].append(msg.text)
+            existing["push_name"] = msg.push_name
+            texts = existing["texts"]
+        else:
+            texts = [msg.text]
 
-    print(f"🤫 Ignored {msg.push_name}'s message (not confident enough to auto-reply).")
-    return {"status": "ignored_not_confident"}
+        timer = threading.Timer(DEBOUNCE_SECONDS, _flush_friend_batch, args=[msg.chat_id])
+        timer.daemon = True
+        _pending_batches[msg.chat_id] = {
+            "push_name": msg.push_name,
+            "texts": texts,
+            "timer": timer,
+        }
+        timer.start()
+
+    return {"status": "queued_for_debounce"}

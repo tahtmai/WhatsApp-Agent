@@ -25,7 +25,7 @@ _load_env_file(ROOT_DIR / ".env")
 # Gemini API configuration
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 MODEL_ID = os.environ.get("GEMINI_MODEL_ID", "gemini-3.8-flash")
-EMBEDDING_MODEL_ID = os.environ.get("GEMINI_EMBEDDING_MODEL_ID", "text-embedding-001")
+EMBEDDING_MODEL_ID = os.environ.get("GEMINI_EMBEDDING_MODEL_ID", "gemini-embedding-001")
 
 # WhatsApp / Gateway configuration
 MY_SELF_CHAT = os.environ.get("MY_SELF_CHAT", "")
@@ -35,6 +35,9 @@ INTERNAL_API_SECRET = os.environ.get("INTERNAL_API_SECRET", "")
 # Optional safety allowlist: comma-separated chat_ids in env, or empty [] to allow all 1-on-1 chats.
 _raw_allowed = os.environ.get("ALLOWED_CHATS", "")
 ALLOWED_CHATS: list[str] = [c.strip() for c in _raw_allowed.split(",") if c.strip()]
+
+# Message debouncing window (seconds) to combine rapid consecutive texts from the same sender
+DEBOUNCE_SECONDS = float(os.environ.get("DEBOUNCE_SECONDS", "6"))
 
 # Local SQLite memory database path (anchored to brain/ regardless of CWD, overridable for Docker)
 DB_PATH = os.environ.get("DB_PATH", str(BASE_DIR / "agent_memory.db"))
