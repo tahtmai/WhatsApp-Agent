@@ -1,15 +1,29 @@
+# =============================================================================
+# agent.py — AI Prompt Builders & Gemini Calls
+# =============================================================================
+# Every time the bot needs to "think" — deciding whether to reply, writing a
+# message in your texting style, figuring out which friend you meant, or
+# pulling out long-term facts — it calls one of the functions in this file.
+#
+# All text is passed through `sanitize_for_llm()` before going to Gemini so
+# private details (OTPs, phone numbers, emails, etc.) are scrubbed out first.
+# =============================================================================
+
 import json
 from google import genai
 from google.genai import types
 from config import GEMINI_API_KEY, MODEL_ID
 from privacy import sanitize_for_llm
 
-# Reads GEMINI_API_KEY from config (terminal environment / .env)
+# Initialize the Gemini client once when the file loads (or None if the key is missing).
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 
 def _get_client() -> genai.Client:
-    """Return an initialized Gemini client or raise a clear error if the API key is missing."""
+    """
+    Safely return the Gemini client.
+    Raises a clear, helpful error message if you forgot to set GEMINI_API_KEY.
+    """
     if client is None:
         raise RuntimeError(
             "GEMINI_API_KEY is not set. Add it to .env or your environment variables."
@@ -18,9 +32,17 @@ def _get_client() -> genai.Client:
 
 
 def parse_json_response(raw_text: str) -> dict:
-    """Strip optional markdown code fences and parse JSON from a model response."""
+    """
+    Parse JSON returned by Gemini into a Python dictionary.
+    Sometimes LLMs wrap JSON inside markdown fences like:
+        ```json
+        {"confident": true}
+        ```
+    This strips those fences cleanly before calling `json.loads()`.
+    """
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
+        # Drop the opening ```json line and the closing ``` marker.
         cleaned = cleaned.split("\n", 1)[1].rsplit("```", 1)[0].strip()
     return json.loads(cleaned)
 
@@ -32,12 +54,21 @@ def compose_escalated_reply(
     recent_history: str,
     contact_facts: str = "",
 ) -> str:
-    """Generate a natural reply to a friend using the owner's clarifying answer."""
+    """
+    Turn a quick raw instruction from YOU into a natural WhatsApp reply to a friend.
+    Example:
+      - Friend asked: "Are you free at 7pm?"
+      - Your instruction: "tell him maybe 8pm after gym"
+      - Output: "Bhai 8 baje milte hain gym ke baad!"
+    """
+    # Only include the "Known facts" line in the prompt if we actually have facts saved.
     facts_block = (
         f"\n    Known facts about {friend_name}: {sanitize_for_llm(contact_facts)}"
         if contact_facts
         else ""
     )
+
+    # Build the instruction prompt sent to Gemini (all user/chat text is PII-scrubbed).
     prompt = f"""
     You are replying on WhatsApp on my behalf to {friend_name}.
     Match my natural texting style from our recent chat (casual, concise, Hinglish/English as appropriate).{facts_block}
@@ -49,14 +80,25 @@ def compose_escalated_reply(
 
     Write ONLY the final WhatsApp message to send to {friend_name}.
     """
+
+    # Call Gemini and return just the clean reply text.
     return _get_client().models.generate_content(model=MODEL_ID, contents=prompt).text.strip()
 
 
 def resolve_contact(contacts: list[tuple[str, str, str]], command: str) -> dict:
-    """Identify which saved contact an owner command refers to."""
+    """
+    Figure out which saved contact you are talking about when you send a command
+    in your Self-Chat (e.g. "Ask Rahul if he wants to play carrom").
+
+    Returns a dictionary like:
+      {"found": True, "chat_id": "rahul@lid", "name": "Rahul", "intent": "ask about carrom"}
+    """
+    # Scrub PII from each contact's stored facts before sharing the list with Gemini.
     sanitized_contacts = [
         (cid, name, sanitize_for_llm(facts)) for cid, name, facts in contacts
     ]
+
+    # Ask Gemini to match the owner's command against the list of known contacts.
     resolve_prompt = f"""
     Known contacts (chat_id, name, facts): {sanitized_contacts}
     Owner command: "{sanitize_for_llm(command)}"
@@ -65,6 +107,8 @@ def resolve_contact(contacts: list[tuple[str, str, str]], command: str) -> dict:
     Return strict JSON:
     {{"found": true/false, "chat_id": "matching chat_id or empty", "name": "contact name", "intent": "what to ask or say"}}
     """
+
+    # Ask Gemini to respond strictly in JSON format.
     raw = _get_client().models.generate_content(
         model=MODEL_ID,
         contents=resolve_prompt,
@@ -80,12 +124,17 @@ def compose_outreach(
     long_term_memories: str,
     contact_facts: str = "",
 ) -> str:
-    """Draft a proactive WhatsApp message to a contact based on an owner command."""
+    """
+    Draft a brand-new proactive WhatsApp message to a friend based on a command
+    you typed in your Self-Chat, matching your usual tone and past context.
+    """
+    # Optional facts section (only added if we have stored facts for this friend).
     facts_block = (
         f"\n    Known facts about {name}: {sanitize_for_llm(contact_facts)}"
         if contact_facts
         else ""
     )
+
     compose_prompt = f"""
     Write a natural WhatsApp message from me to {name} based on my command.
     Use past chat context to add helpful, natural details (like usual timing, place, or inside context) if relevant.
@@ -109,12 +158,21 @@ def decide_reply(
     long_term_memories: str,
     contact_facts: str = "",
 ) -> dict:
-    """Decide whether to auto-reply to a friend or ignore when not confident."""
+    """
+    The core brain decision function for incoming friend messages.
+    Asks Gemini two things:
+      1. Are you confident enough to reply WITHOUT making new promises or guessing?
+      2. If yes, what exact reply should be sent in my texting style?
+
+    Returns: {"confident": bool, "reply": str}
+    """
+    # Optional facts section (only added if we have stored facts for this friend).
     facts_block = (
         f"\n    Known facts about {push_name}: {sanitize_for_llm(contact_facts)}"
         if contact_facts
         else ""
     )
+
     decision_prompt = f"""
     You are my personal WhatsApp assistant replying on my behalf to {push_name}.{facts_block}
     Recent conversation:
@@ -136,6 +194,8 @@ def decide_reply(
       "reply": "natural reply if confident is true, else empty string"
     }}
     """
+
+    # Ask Gemini for strict JSON so we can reliably read `confident` and `reply`.
     raw_decision = _get_client().models.generate_content(
         model=MODEL_ID,
         contents=decision_prompt,
@@ -149,9 +209,17 @@ def extract_facts(
     recent_history: str,
     existing_facts: str = "",
 ) -> list[str]:
-    """Extract durable personal facts from recent chat history for long-term contact memory."""
+    """
+    Read recent messages and pull out lasting, useful personal facts about a friend
+    (like where they live, their job/college, hobbies, or regular plans).
+    Ignores temporary chat like "eating lunch" or facts we already know.
+
+    Returns a clean list of short strings (empty list if nothing new was learned).
+    """
+    # Don't waste an API call if there is no conversation text to analyze.
     if not recent_history.strip():
         return []
+
     prompt = f"""
     Extract ONLY durable, useful facts from this WhatsApp conversation with {push_name}
     (e.g., where someone lives, job/college, preferences, regular plans, relationship).
@@ -166,11 +234,14 @@ def extract_facts(
     {{"facts": ["short fact 1", "short fact 2"]}}
     Return {{"facts": []}} if there are no new durable facts.
     """
+
     raw = _get_client().models.generate_content(
         model=MODEL_ID,
         contents=prompt,
         config=types.GenerateContentConfig(response_mime_type="application/json"),
     ).text
     data = parse_json_response(raw)
+
+    # Pull out the "facts" list and keep only non-empty text strings.
     facts = data.get("facts", [])
     return [f.strip() for f in facts if isinstance(f, str) and f.strip()]
